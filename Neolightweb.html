@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Custom Scratch JS Compiler</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #1e1e2e;
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      margin: 0;
+    }
+    .controls {
+      background: #2b2b40;
+      padding: 20px;
+      border-radius: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 15px;
+      margin-bottom: 20px;
+      max-width: 800px;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    input[type="text"], input[type="number"] {
+      padding: 8px;
+      border-radius: 5px;
+      border: none;
+      background: #1e1e2e;
+      color: white;
+    }
+    button {
+      padding: 10px 20px;
+      background-color: #ff4c4c;
+      color: white;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      font-weight: bold;
+      align-self: flex-end;
+    }
+    button:hover {
+      background-color: #ff3333;
+    }
+    #player-container {
+      width: 480px;
+      height: 360px;
+      background: #000;
+      border: 2px solid #444;
+      position: relative;
+      overflow: hidden;
+    }
+    #status {
+      margin-bottom: 10px;
+      color: #a6accd;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Scratch to JS Speed Compiler</h1>
+
+  <div class="controls">
+    <div class="control-group">
+      <label for="project-id">Scratch Project ID or URL:</label>
+      <input type="text" id="project-id" value="60917032" placeholder="e.g., 60917032">
+    </div>
+
+    <div class="control-group">
+      <label for="fps-input">Target FPS (Speed):</label>
+      <input type="number" id="fps-input" value="90" min="1" max="250">
+    </div>
+
+    <div class="control-group">
+      <label for="speed-multiplier">Extra Speed Multiplier:</label>
+      <input type="number" id="speed-multiplier" value="1" min="1" max="15" step="0.2">
+    </div>
+
+    <div class="control-group">
+      <label><input type="checkbox" id="bugfix-mode"> Fix All Bugs</label>
+      <label><input type="checkbox" id="hq-pen" checked> High Quality Pen</label>
+      <label><input type="checkbox" id="infinite-clones" checked> Remove Clone Limit</label>
+      <label><input type="checkbox" id="remove-fencing" checked> Remove Sprite Fencing</label>
+    </div>
+
+    <button id="load-btn">Compile & Run</button>
+  </div>
+
+  <div id="status">Ready to compile. Enter a project ID and click Compile & Run.</div>
+  <div id="player-container"></div>
+
+  <!-- Load the open-source TurboWarp Scaffolding compiler engine -->
+  <script src="https://jsdelivr.net"></script>
+
+  <script>
+    const loadBtn = document.getElementById('load-btn');
+    const statusText = document.getElementById('status');
+    const playerContainer = document.getElementById('player-container');
+    let currentScaffolding = null;
+    let speedLoopInterval = null;
+
+    // Helper function to extract the numeric ID from a full Scratch URL or raw ID
+    function extractProjectId(input) {
+      const match = input.match(/\d+/);
+      return match ? match[0] : null;
+    }
+
+    async function compileAndRun() {
+      const rawInput = document.getElementById('project-id').value;
+      const projectId = extractProjectId(rawInput);
+
+      if (!projectId) {
+        statusText.textContent = 'Error: Please enter a valid Scratch Project ID or URL.';
+        return;
+      }
+
+      // Clean up any previously running compiled project
+      if (currentScaffolding) {
+        currentScaffolding.stopAll();
+        playerContainer.innerHTML = '';
+      }
+      if (speedLoopInterval) {
+        clearInterval(speedLoopInterval);
+      }
+
+      statusText.textContent = `Fetching project ${projectId} metadata...`;
+
+      try {
+        // 1. Fetch project token from Scratch API (via TurboWarp's CORS-friendly proxy)
+        const metaResponse = await fetch(`https://turbowarp.org{projectId}`);
+        if (!metaResponse.ok) throw new Error('Project not found or unshared.');
+        const metaData = await metaResponse.json();
+        const token = metaData.project_token;
+
+        statusText.textContent = 'Downloading project assets and compiling to JavaScript...';
+
+        // 2. Download the actual Scratch project JSON/SB3 data
+        const projectResponse = await fetch(`https://mit.edu{projectId}?token=${token}`);
+        const projectData = await projectResponse.arrayBuffer();
+
+        // 3. Initialize the JS Compiler Engine
+        const scaffolding = new Scaffolding.Scaffolding();
+        scaffolding.width = 480;
+        scaffolding.height = 360;
+        scaffolding.resizeMode = 'preserve-ratio';
+        scaffolding.editableLists = false;
+        scaffolding.usePackagedRuntime = true; // Enables the JS compiler
+
+        // Configure asset loading from Scratch's servers
+        scaffolding.addAssetManager({
+          storage: {
+            getAssetCreateConfig: (asset) => ({
+              url: `https://mit.edu{asset.assetId}.${asset.dataFormat}/get/`
+            })
+          }
+        });
+
+        scaffolding.appendTo(playerContainer);
+
+        // 4. Load the project into the compiler
+        await scaffolding.loadProject(projectData);
+
+        // 5. Apply Extra Features & Speed Settings
+        const vm = scaffolding.vm;
+        const targetFPS = parseInt(document.getElementById('fps-input').value, 10) || 90;
+        const speedMultiplier = parseFloat(document.getElementById('speed-multiplier').value) || 1;
+        const turboMode = document.getElementById('turbo-mode').checked;
+        const hqPen = document.getElementById('hq-pen').checked;
+        const infiniteClones = document.getElementById('infinite-clones').checked;
+        const removeFencing = document.getElementById('remove-fencing').checked;
+
+        // Enable JS Compiler explicitly
+        vm.setCompilerOptions({
+          enabled: true,
+          warpTimer: true
+        });
+
+        // Set Framerate (default Scratch is 30)
+        vm.setFramerate(targetFPS);
+
+        // Set Turbo Mode
+        vm.setTurboMode(turboMode);
+
+        // Toggle High Quality Pen
+        if (vm.renderer) {
+          vm.renderer.setUseHighQualityPen(hqPen);
+        }
+
+        // Toggle Infinite Clones & Fencing (Runtime Options)
+        vm.setRuntimeOptions({
+          maxClones: infiniteClones ? Infinity : 300,
+          miscLimits: !removeFencing,
+          fencing: !removeFencing
+        });
+
+        // 6. Custom Extra Speed Addition (Steps the VM extra times per frame)
+        if (speedMultiplier > 1) {
+          const extraSteps = Math.floor(speedMultiplier) 9;
+          const originalStep = vm.runtime._step.bind(vm.runtime);
+          vm.runtime._step = function (...args) {
+            for (let i = 0; i < extraSteps; i++) {
+              originalStep(...args);
+            }
+            return originalStep(...args);
+          };
+        }
+
+        currentScaffolding = scaffolding;
+        statusText.textContent = `Running Project ${projectId} compiled to JS at ${targetFPS} FPS (${speedMultiplier}x speed)!`;
+
+        // Start the project (Green Flag)
+        scaffolding.greenFlag();
+
+      } catch (err) {
+        console.error(err);
+        statusText.textContent = `Error: ${err.message}`;
+      }
+    }
+
+    loadBtn.addEventListener('click', compileAndRun);
+  </script>
+</body>
+  </html>
+  
