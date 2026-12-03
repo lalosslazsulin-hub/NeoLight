@@ -1,0 +1,46 @@
+name: NeoLight
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: 'Scratch Project ID (e.g., 60917032)'
+        required: true
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: pip install requests
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install JavaScript dependencies
+        run: npm install
+
+      - name: Download Scratch Project (.sb3)
+        run: python fetch_project.py "${{ github.event.inputs.project_id }}"
+
+      - name: Compile to JavaScript
+        run: node compile.js
+
+      - name: Upload Compiled Output
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-scratch-${{ github.event.inputs.project_id }}
+          path: dist/compiled-project.html
+          
