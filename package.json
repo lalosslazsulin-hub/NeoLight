@@ -1,0 +1,7 @@
+{
+  "name": "NeoLight",
+  "version": "1.0.3",
+  "dependencies": {
+    "@turbowarp/packager": "^0.1.0"
+  }
+}
